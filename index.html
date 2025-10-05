@@ -1,0 +1,406 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>PC Canvas2D 버전 — 자동 융합 + 검은 배경 키잉 + 메탈릭/FHD & 흑백/틴트 교대</title>
+<style>
+  html, body { margin:0; height:100%; background:#000; color:#e9e9e9; font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial; }
+  :root { --panelW: 560px; }
+  #dock { position: fixed; top: 10px; right: 10px; width: var(--panelW); max-height: 86vh; overflow: auto; padding: 12px;
+          border-radius: 12px; background: rgba(18,18,22,.94); color: #f5f5f5; z-index: 10000; border: 1px solid #3a3a3a; font-size: 14px; }
+  #dock .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin:6px 0; }
+  #dock .section { margin: 8px 0; padding-bottom: 8px; border-bottom: 1px dashed #3f3f3f; }
+  #dock summary { cursor:pointer; font-weight:700; }
+  #dock .btn { padding:6px 10px; border:1px solid #666; background:#2c2c2c; border-radius:8px; cursor:pointer; color:#f0f0f0; }
+  #dock label, #dock span, #dock input, #dock select { color:#f0f0f0; }
+  .tag { padding:2px 6px; border:1px solid #666; border-radius:8px; background:#1f1f1f; color:#fafafa; font-size:12px }
+  #overlay { position:fixed; inset:0; background:rgba(0,0,0,.72); z-index:10001; display:none; }
+  #panel { position:absolute; top:50%; left:50%; transform:translate(-50%,-50%); width:min(980px,96vw); max-height:82vh; overflow:auto;
+           background:#141414; color:#f0f0f0; border:1px solid #444; border-radius:14px; padding:12px; }
+  .dropzone { border:2px dashed #666; border-radius:10px; padding:18px; text-align:center; margin:8px 0; cursor:pointer; color:#ddd; }
+  .dropzone.highlight { border-color:#9cf; background:rgba(100,150,255,.08); }
+  .col2 { display:grid; grid-template-columns: 1fr 1fr; gap:12px; }
+  .box { border:1px solid #333; border-radius:10px; padding:10px; }
+  .help { opacity:.85; font-size:13px; }
+  .prog { height:8px; background:#2a2a2a; border-radius:6px; overflow:hidden; width: 260px; border:1px solid #444; }
+  .prog > i { display:block; height:100%; background:linear-gradient(90deg,#7ebaff,#4ad6ff); width:0%; transition: width .12s linear; }
+  #toast { position: fixed; left:50%; transform:translateX(-50%); bottom: 18px; z-index: 10002;
+           background: rgba(15,15,20,.95); color:#fff; padding:10px 14px; border-radius:10px; border:1px solid #444; display:none; }
+  .filewrap { position: relative; display:inline-block; }
+  .filewrap input[type=file] { position:absolute; inset:0; opacity:0.01; cursor:pointer; }
+  .filewrap .fakebtn { padding:6px 10px; border:1px solid #666; background:#2c2c2c; border-radius:8px; cursor:pointer; display:inline-block; color:#f0f0f0; }
+  canvas { display:block; width:100vw; height:100vh; }
+</style>
+</head>
+<body>
+<canvas id="view"></canvas>
+
+<div id="dock">
+  <div class="row" style="justify-content:space-between">
+    <strong>PC Canvas2D 합성 패널</strong>
+    <div>
+      <button class="btn" id="btnUpload">업로드</button>
+      <button class="btn" id="btnHide">F1 숨김</button>
+    </div>
+  </div>
+
+  <details class="section" open>
+    <summary>실행</summary>
+    <div class="row">
+      <button class="btn" id="runAuto">실행 ▶ 자동 수평/수직 융합 + 검은 배경 키잉</button>
+      <span id="runStatus" class="tag">대기</span>
+      <div class="prog"><i id="progbar"></i></div>
+    </div>
+    <div class="help">※ 실행을 누르면 업로드 패널이 닫히고 자동 분석→정렬→합성까지 수행됩니다.</div>
+  </details>
+
+  <details class="section" open>
+    <summary>수동 미세 조정 (필요할 때만)</summary>
+    <div class="row help">자동 융합이 덜 맞으면 1–5픽셀 정도 보정하세요.</div>
+    <div class="row">
+      <label>수평</label><input id="fuseH" type="range" min="-1200" max="1200" step="1" value="0"><span id="fuseHVal">0</span>
+      <label>수직</label><input id="fuseV" type="range" min="-240" max="240" step="1" value="0"><span id="fuseVVal">0</span>
+      <button class="btn" id="fuseReset">리셋</button>
+    </div>
+    <div class="row">
+      <label>검은 배경 임계값</label><input id="keyThres" type="range" min="0" max="96" step="1" value="48"><span id="keyThresVal">48</span>
+      <label><input type="checkbox" id="previewNoKey" checked> 실행 중 키잉 일시 해제</label>
+    </div>
+  </details>
+
+  <details class="section" open>
+    <summary>교대 모드 (두 눈/영역 효과 교대)</summary>
+    <div class="row">
+      <label><input type="checkbox" id="altEnable" checked> 교대 사용</label>
+      <label>주기</label><input id="altHold" type="range" min="0.5" max="20" step="0.5" value="3"><span id="altHoldVal">3.0s</span>
+      <span class="tag" id="altState">동작 중</span>
+    </div>
+    <div class="row">
+      <label><input type="checkbox" id="modeMetal" checked> FHD ↔ 메탈릭 교대</label>
+      <label><input type="checkbox" id="modeTint" checked> 흑백 ↔ 틴트 교대</label>
+      <label><input type="checkbox" id="applyPerEye"> 눈 기준 교대(체크 해제 시 영역 기준)</label>
+    </div>
+  </details>
+
+  <details class="section" open>
+    <summary>스타일 / 디버그</summary>
+    <div class="row">
+      <label>메탈릭 강도</label>
+      <input id="metalStrength" type="range" min="0" max="2" step="0.05" value="1.2"><span id="metalStrengthVal">1.20</span>
+      <label><input type="checkbox" id="debugTint"> 디버그 틴트</label>
+      <select id="debugTintColor">
+        <option value="green" selected>Green</option><option value="pink">Pink</option><option value="violet">Violet</option>
+        <option value="orange">Orange</option><option value="yellow">Yellow</option><option value="cyan">Cyan</option>
+        <option value="magenta">Magenta</option><option value="red">Red</option><option value="teal">Teal</option><option value="blue">Blue</option>
+      </select>
+    </div>
+  </details>
+</div>
+
+<div id="overlay" style="display:none; position:fixed; inset:0; background:rgba(0,0,0,.72); z-index:10001;">
+  <div id="panel" style="position:absolute; top:50%; left:50%; transform:translate(-50%,-50%); width:min(980px,96vw); max-height:82vh; overflow:auto; background:#141414; color:#f0f0f0; border:1px solid #444; border-radius:14px; padding:12px;">
+    <div class="row" style="justify-content:space-between;align-items:center">
+      <strong>좌/우 이미지 업로드</strong>
+      <button class="btn" id="btnCloseUpload">닫기</button>
+    </div>
+    <div class="col2">
+      <div class="box">
+        <details id="imgSecL" class="section" open>
+          <summary>이미지 업로드 (좌안)</summary>
+          <div class="row">
+            <div class="filewrap"><span class="fakebtn">이미지 파일 추가</span><input id="imageFilesL" type="file" accept="image/*" multiple></div>
+            <button class="btn" id="applyImagesL">적용/미리보기</button>
+            <span id="imgStatusL" class="tag"></span>
+          </div>
+          <div id="dropImagesL" class="dropzone">좌안용 이미지를 클릭하거나 드래그 앤 드롭</div>
+        </details>
+      </div>
+      <div class="box">
+        <details id="imgSecR" class="section" open>
+          <summary>이미지 업로드 (우안)</summary>
+          <div class="row">
+            <div class="filewrap"><span class="fakebtn">이미지 파일 추가</span><input id="imageFilesR" type="file" accept="image/*" multiple></div>
+            <button class="btn" id="applyImagesR">적용/미리보기</button>
+            <span id="imgStatusR" class="tag"></span>
+          </div>
+          <div id="dropImagesR" class="dropzone">우안용 이미지를 클릭하거나 드래그 앤 드롭</div>
+        </details>
+      </div>
+    </div>
+    <div class="section">
+      <div class="row" style="justify-content:space-between;align-items:center">
+        <div><button class="btn" id="runAuto2">실행 ▶ 자동 수평/수직 융합 + 자동 키잉</button><span id="runStatus2" class="tag">대기</span></div>
+        <div class="prog"><i id="progbar2"></i></div>
+      </div>
+      <div class="help">이 버튼도 동일한 실행입니다. 둘 중 편한 것을 쓰세요.</div>
+    </div>
+  </div>
+</div>
+
+<div id="toast"></div>
+
+<script>
+(function(){
+  "use strict";
+  const canvas = document.getElementById('view');
+  const ctx = canvas.getContext('2d', {willReadFrequently:true});
+  function fitCanvas(){ canvas.width = window.innerWidth; canvas.height = window.innerHeight; }
+  window.addEventListener('resize', ()=>{ fitCanvas(); drawComposite(); });
+  fitCanvas();
+
+  function toast(msg, ms){ ms=ms||1800; const t=document.getElementById('toast'); t.textContent=msg; t.style.display='block'; clearTimeout(t._to); t._to=setTimeout(()=> t.style.display='none', ms); }
+  const prog = document.getElementById('progbar'), prog2=document.getElementById('progbar2');
+  function setProgress(v){ const w=(Math.round(v*100))+'%'; prog.style.width=w; prog2.style.width=w; }
+
+  let imagesL=[], imagesR=[]; let imgL=null, imgR=null;
+  let fuseHX=0, fuseVY=0;
+  let autoTimer=null, altOn=true, altHold=3000, altPhase=false;
+  let modeMetal=true, modeTint=true, applyPerEye=false;
+  let metalStrength=1.2, debugTint=false, debugTintColor='green';
+  let keyThresh=48, previewNoKey=true;
+
+  const overlay = document.getElementById('overlay');
+  document.getElementById('btnUpload').addEventListener('click', ()=> overlay.style.display='block');
+  document.getElementById('btnCloseUpload').addEventListener('click', ()=> overlay.style.display='none');
+  overlay.addEventListener('click', (e)=>{ if(e.target===overlay) overlay.style.display='none'; });
+
+  const fileL = document.getElementById('imageFilesL');
+  const fileR = document.getElementById('imageFilesR');
+  const dropL = document.getElementById('dropImagesL');
+  const dropR = document.getElementById('dropImagesR');
+
+  function handleFiles(side, list){
+    const arr = Array.from(list||[]).filter(f=> f.type && f.type.indexOf('image/')===0);
+    const mapped = arr.map(f=> ({ name:f.name, url:URL.createObjectURL(f) }));
+    if(side==='L'){ imagesL = imagesL.concat(mapped); document.getElementById('imgStatusL').textContent = imagesL.length? (imagesL.length+'장') : '없음'; }
+    if(side==='R'){ imagesR = imagesR.concat(mapped); document.getElementById('imgStatusR').textContent = imagesR.length? (imagesR.length+'장') : '없음'; }
+  }
+  fileL.addEventListener('change', e=> handleFiles('L', e.target.files));
+  fileR.addEventListener('change', e=> handleFiles('R', e.target.files));
+  ;['dragenter','dragover','dragleave','drop'].forEach(ev=> dropL.addEventListener(ev, e=>{ e.preventDefault(); if(ev==='dragover') dropL.classList.add('highlight'); if(ev==='dragleave') dropL.classList.remove('highlight'); if(ev==='drop'){ dropL.classList.remove('highlight'); handleFiles('L', e.dataTransfer.files);} }));
+  ;['dragenter','dragover','dragleave','drop'].forEach(ev=> dropR.addEventListener(ev, e=>{ e.preventDefault(); if(ev==='dragover') dropR.classList.add('highlight'); if(ev==='dragleave') dropR.classList.remove('highlight'); if(ev==='drop'){ dropR.classList.remove('highlight'); handleFiles('R', e.dataTransfer.files);} }));
+  dropL.addEventListener('click', ()=> fileL.click());
+  dropR.addEventListener('click', ()=> fileR.click());
+
+  function loadImg(url){ return new Promise((res,rej)=>{ const im=new Image(); im.onload=()=>res(im); im.onerror=rej; im.src=url; }); }
+  document.getElementById('applyImagesL').addEventListener('click', async ()=>{
+    if(!imagesL.length) return toast('좌안 이미지가 없습니다');
+    imgL = await loadImg(imagesL[0].url); toast('좌안 적용');
+    drawComposite();
+  });
+  document.getElementById('applyImagesR').addEventListener('click', async ()=>{
+    if(!imagesR.length) return toast('우안 이미지가 없습니다');
+    imgR = await loadImg(imagesR[0].url); toast('우안 적용');
+    drawComposite();
+  });
+
+  // --------- Auto Fuse (mask XOR) ----------
+  function toMask(img, wTarget){
+    const w = wTarget, h = Math.round(img.height * (w / img.width));
+    const c = document.createElement('canvas'); c.width=w; c.height=h;
+    const cx = c.getContext('2d', {willReadFrequently:true});
+    cx.drawImage(img,0,0,w,h);
+    const d = cx.getImageData(0,0,w,h).data;
+    const mask = new Uint8Array(w*h);
+    for(let i=0, p=0;i<d.length;i+=4, p++){
+      const r=d[i], g=d[i+1], b=d[i+2], a=d[i+3];
+      mask[p] = (a>10 && (r+g+b)>keyThresh) ? 1 : 0; // black key
+    }
+    return {w,h,mask};
+  }
+  function timeout(ms){ return new Promise(r=> setTimeout(r, ms)); }
+  async function scoreXorAsync(mA, mB, dx, dy){
+    const w = mA.w, h = mA.h;
+    let xor=0, overlap=0;
+    for(let y=0;y<h;y++){
+      const y2 = y+dy;
+      if(y2>=0 && y2<h){
+        const rowA = y*w, rowB = y2*w;
+        for(let x=0;x<w;x++){
+          const x2 = x+dx;
+          if(x2>=0 && x2<w){
+            const a = mA.mask[rowA + x];
+            const b = mB.mask[rowB + x2];
+            xor += (a^b); overlap += (a&b);
+          }
+        }
+      }
+      if((y & 31)===0) await timeout(0);
+    }
+    return xor - overlap*2;
+  }
+  async function searchBestAsync(imgA, imgB, onProgress){
+    const W = 420;
+    const mA = toMask(imgA, W);
+    const mB = toMask(imgB, W);
+    let best = {dx:0, dy:0, sc:-1e9};
+    for(let dy=-Math.floor(W*0.35); dy<=Math.floor(W*0.35); dy+=2){
+      for(let dx=-Math.floor(W*0.5); dx<=Math.floor(W*0.5); dx+=2){
+        const s = await scoreXorAsync(mA,mB,dx,dy);
+        if(s>best.sc){ best={dx,dy,sc:s}; }
+      }
+      onProgress && onProgress((dy+Math.floor(W*0.35))/(W*0.7));
+      await timeout(0);
+    }
+    return best;
+  }
+
+  async function ensureApplied(){
+    if(!imgL && imagesL.length){ imgL = await loadImg(imagesL[0].url); }
+    if(!imgR && imagesR.length){ imgR = await loadImg(imagesR[0].url); }
+  }
+  async function runAuto(){
+    overlay.style.display='none';
+    document.getElementById('runStatus').textContent='준비 중…'; setProgress(0.02);
+    await ensureApplied();
+    if(!imgL || !imgR){ document.getElementById('runStatus').textContent='좌/우 이미지를 먼저 추가'; toast('좌/우 이미지를 먼저 추가하세요'); return; }
+    const saveKey = keyThresh;
+    const tmpNoKey = document.getElementById('previewNoKey').checked;
+    if(tmpNoKey){ keyThresh = 0; }
+    document.getElementById('runStatus').textContent='분석 중…'; setProgress(0.06);
+    const best = await searchBestAsync(imgL, imgR, (p)=> setProgress(0.06+0.9*p));
+    fuseHX = Math.round(best.dx/2); fuseVY = Math.round(best.dy/2);
+    document.getElementById('fuseH').value=String(fuseHX); document.getElementById('fuseV').value=String(fuseVY);
+    document.getElementById('fuseHVal').textContent=String(fuseHX); document.getElementById('fuseVVal').textContent=String(fuseVY);
+    if(tmpNoKey){ keyThresh = saveKey; }
+    document.getElementById('runStatus').textContent = `완료: H ${best.dx} · V ${best.dy}`; setProgress(1);
+    drawComposite();
+    startAltTimer();
+    toast('합성 완료');
+  }
+  document.getElementById('runAuto').addEventListener('click', runAuto);
+  document.getElementById('runAuto2').addEventListener('click', runAuto);
+
+  // --------- Visual Utils (Canvas) ----------
+  const TINTS = { green:[0.7,1.6,0.7], pink:[1.4,0.8,1.4], violet:[1.0,0.7,1.6], orange:[1.6,1.0,0.6], yellow:[1.6,1.6,0.6], cyan:[0.8,1.2,1.6], magenta:[1.4,0.7,1.4], red:[1.6,0.7,0.7], teal:[0.7,1.2,1.2], blue:[0.7,0.8,1.6] };
+  function clamp(v,a,b){ return v<a?a:(v>b?b:v); }
+  function gray(r,g,b){ return 0.2126*r + 0.7152*g + 0.0722*b; }
+  function toneMetal(r,g,b,k,rx,ry,ox,oy,w,h){
+    let rr = Math.pow(r/255, (1 - 0.35*k)); let gg = Math.pow(g/255, (1 - 0.35*k)); let bb = Math.pow(b/255, (1 - 0.35*k));
+    let cool = 0.95 + 0.15*k;
+    rr = clamp(rr * 1.0, 0, 1); gg = clamp(gg * 0.98, 0, 1); bb = clamp(bb * cool, 0, 1);
+    const cx = w*0.5, cy = h*0.5;
+    const dx = rx - cx, dy = ry - cy;
+    const rad = Math.sqrt(dx*dx + dy*dy) / Math.sqrt(cx*cx + cy*cy);
+    const sheen = clamp((0.9 - rad) * (0.15 + 0.25*k), 0, 0.6);
+    rr = clamp(rr + sheen, 0, 1); gg = clamp(gg + sheen*0.9, 0, 1); bb = clamp(bb + sheen*0.7, 0, 1);
+    return [Math.round(rr*255), Math.round(gg*255), Math.round(bb*255)];
+  }
+
+  function drawComposite(){
+    const W = canvas.width, H = canvas.height;
+    ctx.clearRect(0,0,W,H);
+    if(!imgL && !imgR) return;
+    const scaleL = imgL ? (H / imgL.height) : 1;
+    const scaleR = imgR ? (H / imgR.height) : 1;
+    const drawW_L = imgL ? Math.round(imgL.width * scaleL) : 0;
+    const drawW_R = imgR ? Math.round(imgR.width * scaleR) : 0;
+    const offLx = Math.round(W*0.5 - drawW_L*0.5 - fuseHX);
+    const offLy = Math.round(H*0.5 - (imgL?H:0)*0.5 - fuseVY);
+    const offRx = Math.round(W*0.5 - drawW_R*0.5 + fuseHX);
+    const offRy = Math.round(H*0.5 - (imgR?H:0)*0.5 + fuseVY);
+
+    function getData(img, dw, dh, ox, oy){
+      if(!img) return null;
+      const c = document.createElement('canvas'); c.width=W; c.height=H;
+      const cx = c.getContext('2d', {willReadFrequently:true});
+      cx.drawImage(img, 0,0,img.width,img.height, ox, oy, dw, dh);
+      return cx.getImageData(0,0,W,H);
+    }
+    const dL = imgL ? getData(imgL, drawW_L, H, offLx, offLy) : null;
+    const dR = imgR ? getData(imgR, drawW_R, H, offRx, offRy) : null;
+
+    const out = ctx.createImageData(W,H);
+    const tintRGB = TINTS[debugTintColor] || TINTS.green;
+
+    for(let i=0;i<out.data.length;i+=4){
+      const p = i>>2;
+      const x = p % W, y = (p / W)|0;
+      let r=0,g=0,b=0,a=0;
+      const readL = dL ? dL.data : null;
+      const readR = dR ? dR.data : null;
+      let src='';
+      if(readL){
+        const rl=readL[i], gl=readL[i+1], bl=readL[i+2], al=readL[i+3];
+        if(al>0 && (rl+gl+bl)>keyThresh){ r=rl; g=gl; b=bl; a=255; src='L'; }
+      }
+      if(readR){
+        const rr=readR[i], gr=readR[i+1], br=readR[i+2], ar=readR[i+3];
+        if(ar>0 && (rr+gr+br)>keyThresh){
+          if(src===''){ r=rr; g=gr; b=br; a=255; src='R'; }
+          else { const l1 = r+g+b, l2 = rr+gr+br; if(l2>l1){ r=rr; g=gr; b=br; } }
+        }
+      }
+      if(a===0){ out.data[i+3]=0; continue; }
+
+      let doMetal=false, doFHD=true, doGray=false, doTint=false;
+      const decideLeft = (src==='L');
+      const eyePhase = altOn ? altPhase : false;
+      const leftMetal = modeMetal ? (!eyePhase) : false;
+      const rightMetal= modeMetal ? ( eyePhase) : false;
+      const leftTint  = modeTint ? (!eyePhase) : false;
+      const rightTint = modeTint ? ( eyePhase) : false;
+      if(applyPerEye){
+        doMetal = decideLeft ? leftMetal : rightMetal;
+        doTint  = decideLeft ? leftTint  : rightTint;
+      }else{
+        const leftRegion = x < (W>>1);
+        doMetal = leftRegion ? leftMetal : rightMetal;
+        doTint  = leftRegion ? leftTint  : rightTint;
+      }
+
+      if(doMetal){ [r,g,b] = toneMetal(r,g,b, metalStrength, x,y,0,0,W,H); }
+      if(doTint && debugTint){
+        const l = (0.2126*r + 0.7152*g + 0.0722*b)/255;
+        r = Math.min(255, Math.max(0, Math.round(l*255*tintRGB[0])));
+        g = Math.min(255, Math.max(0, Math.round(l*255*tintRGB[1])));
+        b = Math.min(255, Math.max(0, Math.round(l*255*tintRGB[2])));
+      }
+      if(!doTint && modeTint){ const l = (0.2126*r + 0.7152*g + 0.0722*b)|0; r=l; g=l; b=l; }
+
+      out.data[i]=r; out.data[i+1]=g; out.data[i+2]=b; out.data[i+3]=a;
+    }
+    ctx.putImageData(out,0,0);
+  }
+
+  function startAltTimer(){
+    if(autoTimer) clearInterval(autoTimer);
+    if(!altOn) return;
+    autoTimer = setInterval(()=>{ altPhase=!altPhase; drawComposite(); }, altHold);
+  }
+
+  document.getElementById('fuseH').addEventListener('input', e=>{ fuseHX=Number(e.target.value); document.getElementById('fuseHVal').textContent=fuseHX; drawComposite(); });
+  document.getElementById('fuseV').addEventListener('input', e=>{ fuseVY=Number(e.target.value); document.getElementById('fuseVVal').textContent=fuseVY; drawComposite(); });
+  document.getElementById('fuseReset').addEventListener('click', ()=>{ fuseHX=0; fuseVY=0; document.getElementById('fuseH').value='0'; document.getElementById('fuseV').value='0'; document.getElementById('fuseHVal').textContent='0'; document.getElementById('fuseVVal').textContent='0'; drawComposite(); });
+
+  document.getElementById('keyThres').addEventListener('input', e=>{ keyThresh=Number(e.target.value); document.getElementById('keyThresVal').textContent=String(keyThresh); drawComposite(); });
+  document.getElementById('previewNoKey').addEventListener('change', e=>{});
+
+  document.getElementById('altEnable').addEventListener('change', e=>{ altOn=e.target.checked; altPhase=false; startAltTimer(); });
+  document.getElementById('altHold').addEventListener('input', e=>{ altHold=Math.round(Number(e.target.value)*1000); document.getElementById('altHoldVal').textContent=(e.target.value+'s'); startAltTimer(); });
+  document.getElementById('modeMetal').addEventListener('change', e=>{ modeMetal=e.target.checked; drawComposite(); });
+  document.getElementById('modeTint').addEventListener('change', e=>{ modeTint=e.target.checked; drawComposite(); });
+  document.getElementById('applyPerEye').addEventListener('change', e=>{ applyPerEye=e.target.checked; drawComposite(); });
+
+  document.getElementById('metalStrength').addEventListener('input', e=>{ metalStrength=Number(e.target.value); document.getElementById('metalStrengthVal').textContent=metalStrength.toFixed(2); drawComposite(); });
+  document.getElementById('debugTint').addEventListener('change', e=>{ debugTint=e.target.checked; drawComposite(); });
+  document.getElementById('debugTintColor').addEventListener('change', e=>{ debugTintColor=e.target.value; drawComposite(); });
+
+  document.getElementById('btnHide').addEventListener('click', ()=>{ const d=document.getElementById('dock'); d.style.display = (d.style.display==='none'?'':'none'); });
+  document.addEventListener('keydown', e=>{ if(e.key==='F1'){ e.preventDefault(); const d=document.getElementById('dock'); d.style.display = (d.style.display==='none'?'':'none'); }});
+
+  altOn = document.getElementById('altEnable').checked;
+  modeMetal = document.getElementById('modeMetal').checked;
+  modeTint  = document.getElementById('modeTint').checked;
+  applyPerEye = document.getElementById('applyPerEye').checked;
+  metalStrength = Number(document.getElementById('metalStrength').value);
+  debugTint = document.getElementById('debugTint').checked;
+  debugTintColor = document.getElementById('debugTintColor').value;
+  keyThresh = Number(document.getElementById('keyThres').value);
+  startAltTimer();
+  drawComposite();
+})();
+</script>
+</body>
+</html>
